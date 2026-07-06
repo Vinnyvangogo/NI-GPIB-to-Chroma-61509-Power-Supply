@@ -185,8 +185,9 @@ class ChromaGUI:
     def __init__(self, root):
         self.root = root
         self.root.title("Chroma 61509 AC Power Source - GPIB Control")
-        self.root.geometry("560x640")
-        self.root.resizable(False, False)
+        self.root.geometry("620x760")
+        self.root.minsize(500, 550)
+        self.root.resizable(True, True)
 
         self.instrument = ChromaAC61509()
         self.poll_thread = None
@@ -204,8 +205,52 @@ class ChromaGUI:
     def _build_gui(self):
         pad = {"padx": 8, "pady": 6}
 
+        # ---- Scrollable container -------------------------------------
+        # Everything lives inside a canvas+scrollbar so that if the window
+        # is resized smaller than the content needs, the user can still
+        # scroll to reach every field. If the window is made larger, the
+        # inner frame and its widgets expand to fill the extra space.
+        outer = ttk.Frame(self.root)
+        outer.pack(fill="both", expand=True)
+
+        self.canvas = tk.Canvas(outer, highlightthickness=0)
+        vscroll = ttk.Scrollbar(outer, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=vscroll.set)
+
+        vscroll.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
+
+        container = ttk.Frame(self.canvas)
+        self._container_window = self.canvas.create_window((0, 0), window=container, anchor="nw")
+
+        def _on_container_configure(event):
+            self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+
+        def _on_canvas_configure(event):
+            # Make the inner frame match the canvas width so widgets can
+            # expand horizontally when the window is widened.
+            self.canvas.itemconfigure(self._container_window, width=event.width)
+
+        container.bind("<Configure>", _on_container_configure)
+        self.canvas.bind("<Configure>", _on_canvas_configure)
+
+        def _on_mousewheel(event):
+            delta = event.delta
+            if delta == 0:
+                return
+            self.canvas.yview_scroll(int(-1 * (delta / 120)), "units")
+
+        # Windows/macOS mouse wheel
+        self.canvas.bind_all("<MouseWheel>", _on_mousewheel)
+        # Linux mouse wheel
+        self.canvas.bind_all("<Button-4>", lambda e: self.canvas.yview_scroll(-1, "units"))
+        self.canvas.bind_all("<Button-5>", lambda e: self.canvas.yview_scroll(1, "units"))
+
+        container.columnconfigure(0, weight=1)
+        root_parent = container  # all frames below attach to this scrollable container
+
         # ---- Connection frame ----
-        conn_frame = ttk.LabelFrame(self.root, text="Connection")
+        conn_frame = ttk.LabelFrame(root_parent, text="Connection")
         conn_frame.pack(fill="x", **pad)
 
         ttk.Label(conn_frame, text="GPIB Address:").grid(row=0, column=0, padx=6, pady=6, sticky="w")
@@ -225,8 +270,11 @@ class ChromaGUI:
         self.status_label.grid(row=1, column=0, columnspan=4, padx=6, pady=(0, 6), sticky="w")
 
         # ---- Front-panel style display frame ----
-        disp_frame = ttk.LabelFrame(self.root, text="Front Panel Display")
-        disp_frame.pack(fill="x", **pad)
+        disp_frame = ttk.LabelFrame(root_parent, text="Front Panel Display")
+        disp_frame.pack(fill="both", expand=True, **pad)
+        disp_frame.columnconfigure(0, weight=0)
+        disp_frame.columnconfigure(1, weight=1)
+        disp_frame.columnconfigure(2, weight=0)
 
         self.display_vars = {
             "output_state": tk.StringVar(value="--"),
@@ -260,16 +308,18 @@ class ChromaGUI:
 
         big_font = ("Consolas", 14, "bold")
         for i, (label, key, unit) in enumerate(rows):
+            disp_frame.rowconfigure(i, weight=1)
             ttk.Label(disp_frame, text=label, font=("Segoe UI", 10)).grid(
                 row=i, column=0, sticky="w", padx=8, pady=4)
             ttk.Label(disp_frame, textvariable=self.display_vars[key], font=big_font,
-                      width=14, anchor="e").grid(row=i, column=1, sticky="e", padx=8, pady=4)
+                      width=14, anchor="e").grid(row=i, column=1, sticky="ew", padx=8, pady=4)
             ttk.Label(disp_frame, text=unit, font=("Segoe UI", 10)).grid(
                 row=i, column=2, sticky="w", padx=(0, 8), pady=4)
 
         # ---- Control frame ----
-        ctrl_frame = ttk.LabelFrame(self.root, text="Controls")
+        ctrl_frame = ttk.LabelFrame(root_parent, text="Controls")
         ctrl_frame.pack(fill="x", **pad)
+        ctrl_frame.columnconfigure(1, weight=1)
 
         ttk.Label(ctrl_frame, text="Set Voltage (V):").grid(row=0, column=0, padx=6, pady=6, sticky="w")
         self.set_voltage_var = tk.StringVar()
