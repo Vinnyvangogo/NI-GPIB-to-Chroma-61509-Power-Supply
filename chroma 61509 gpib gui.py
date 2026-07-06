@@ -228,7 +228,7 @@ class ChromaGUI:
     def __init__(self, root):
         self.root = root
         self.root.title("Chroma 61509 AC Power Source - GPIB Control")
-        self.root.geometry("760x820")
+        self.root.geometry("760x970")
         self.root.minsize(620, 550)
         self.root.resizable(True, True)
 
