@@ -16,25 +16,31 @@ Notes on SCPI commands:
         *IDN?                   -> Identification query
         OUTP ON / OUTP OFF      -> Output on/off
         OUTP?                   -> Query output state
-        SOUR:VOLT <val>         -> Set output voltage (RMS)
+        SOUR:VOLT <val>         -> Set output voltage (RMS, all phases)
         SOUR:VOLT?              -> Query voltage setpoint
         SOUR:FREQ <val>         -> Set output frequency
         SOUR:FREQ?              -> Query frequency setpoint
         SOUR:CURR:PROT <val>    -> Set current limit (protection)
         SOUR:CURR:PROT?         -> Query current limit setpoint
         SOUR:VOLT:RANG <LOW|HIGH> -> Set voltage range
-        MEAS:VOLT?              -> Measured RMS output voltage
-        MEAS:CURR?               -> Measured RMS output current
-        MEAS:CURR:PEAK?          -> Measured peak output current
-        MEAS:FREQ?               -> Measured output frequency
-        MEAS:POW?                -> Measured real power (W)
-        MEAS:POW:APP?             -> Measured apparent power (VA)
-        MEAS:PF?                  -> Measured power factor
 
-    Firmware revisions can differ slightly in exact syntax. All command
-    strings are centralized in the CMD dictionary below (see the
-    ChromaAC61509 class) so they can be quickly adjusted to match your
-    unit's actual programming manual without touching the rest of the code.
+    Per-phase measurements (3-phase output, phases 1/2/3):
+        MEAS:VOLT:PHA<n>?       -> Measured RMS voltage on phase n
+        MEAS:CURR:PHA<n>?       -> Measured RMS current on phase n
+        MEAS:CURR:PEAK:PHA<n>?  -> Measured peak current on phase n
+        MEAS:FREQ:PHA<n>?       -> Measured frequency on phase n
+        MEAS:POW:PHA<n>?        -> Measured real power on phase n
+        MEAS:POW:APP:PHA<n>?    -> Measured apparent power on phase n
+        MEAS:PF:PHA<n>?         -> Measured power factor on phase n
+
+    Firmware revisions can differ slightly in exact syntax (some units use
+    ":PHAS<n>" or a trailing "PHA<n>" argument instead of a subtree suffix).
+    All command strings/templates are centralized in the CMD dictionary
+    below (see the ChromaAC61509 class) so they can be quickly adjusted to
+    match your unit's actual programming manual without touching the rest
+    of the code. If your source is wired/configured for single-phase output
+    only, phases 2 and 3 will simply show the query error or a repeated
+    value depending on firmware behavior.
 """
 
 import threading
@@ -56,6 +62,8 @@ except ImportError:
 class ChromaAC61509:
     """Thin wrapper around a PyVISA GPIB session for the Chroma 61509."""
 
+    PHASES = (1, 2, 3)
+
     # Centralized SCPI command strings - edit here if your firmware differs.
     CMD = {
         "idn":              "*IDN?",
@@ -72,13 +80,14 @@ class ChromaAC61509:
         "get_curr_limit":   "SOUR:CURR:PROT?",
         "set_range":        "SOUR:VOLT:RANG {value}",
         "get_range":        "SOUR:VOLT:RANG?",
-        "meas_voltage":     "MEAS:VOLT?",
-        "meas_current":     "MEAS:CURR?",
-        "meas_current_pk":  "MEAS:CURR:PEAK?",
-        "meas_freq":        "MEAS:FREQ?",
-        "meas_power":       "MEAS:POW?",
-        "meas_power_app":   "MEAS:POW:APP?",
-        "meas_pf":          "MEAS:PF?",
+        # Per-phase measurement templates - {n} is replaced with 1, 2, or 3.
+        "meas_voltage_ph":    "MEAS:VOLT:PHA{n}?",
+        "meas_current_ph":    "MEAS:CURR:PHA{n}?",
+        "meas_current_pk_ph": "MEAS:CURR:PEAK:PHA{n}?",
+        "meas_freq_ph":       "MEAS:FREQ:PHA{n}?",
+        "meas_power_ph":      "MEAS:POW:PHA{n}?",
+        "meas_power_app_ph":  "MEAS:POW:APP:PHA{n}?",
+        "meas_pf_ph":         "MEAS:PF:PHA{n}?",
     }
 
     def __init__(self):
@@ -158,20 +167,37 @@ class ChromaAC61509:
 
     # ---- Queries used for the live "front panel" display ----
     def read_all_measurements(self):
-        """Query every value shown on the unit's front panel and return a dict."""
+        """Query every value shown on the unit's front panel and return a dict.
+
+        Per-phase quantities (voltage, current, peak current, frequency,
+        real power, apparent power, power factor) are returned as nested
+        dicts keyed by phase number, e.g. data["voltage_meas"][1].
+        """
         data = {}
         data["output_state"] = self._query(self.CMD["output_query"])
         data["voltage_set"] = self._query(self.CMD["get_voltage_set"])
         data["freq_set"] = self._query(self.CMD["get_freq_set"])
         data["curr_limit"] = self._query(self.CMD["get_curr_limit"])
         data["range"] = self._query(self.CMD["get_range"])
-        data["voltage_meas"] = self._query(self.CMD["meas_voltage"])
-        data["current_meas"] = self._query(self.CMD["meas_current"])
-        data["current_pk"] = self._query(self.CMD["meas_current_pk"])
-        data["freq_meas"] = self._query(self.CMD["meas_freq"])
-        data["power_real"] = self._query(self.CMD["meas_power"])
-        data["power_app"] = self._query(self.CMD["meas_power_app"])
-        data["pf"] = self._query(self.CMD["meas_pf"])
+
+        per_phase_keys = {
+            "voltage_meas": "meas_voltage_ph",
+            "current_meas": "meas_current_ph",
+            "current_pk": "meas_current_pk_ph",
+            "freq_meas": "meas_freq_ph",
+            "power_real": "meas_power_ph",
+            "power_app": "meas_power_app_ph",
+            "pf": "meas_pf_ph",
+        }
+
+        for data_key, cmd_key in per_phase_keys.items():
+            data[data_key] = {}
+            for n in self.PHASES:
+                try:
+                    data[data_key][n] = self._query(self.CMD[cmd_key].format(n=n))
+                except Exception as e:
+                    data[data_key][n] = f"ERR"
+
         return data
 
 
@@ -185,8 +211,8 @@ class ChromaGUI:
     def __init__(self, root):
         self.root = root
         self.root.title("Chroma 61509 AC Power Source - GPIB Control")
-        self.root.geometry("620x760")
-        self.root.minsize(500, 550)
+        self.root.geometry("760x820")
+        self.root.minsize(620, 550)
         self.root.resizable(True, True)
 
         self.instrument = ChromaAC61509()
@@ -278,43 +304,95 @@ class ChromaGUI:
 
         self.display_vars = {
             "output_state": tk.StringVar(value="--"),
-            "voltage_meas": tk.StringVar(value="--"),
-            "current_meas": tk.StringVar(value="--"),
-            "current_pk": tk.StringVar(value="--"),
-            "freq_meas": tk.StringVar(value="--"),
-            "power_real": tk.StringVar(value="--"),
-            "power_app": tk.StringVar(value="--"),
-            "pf": tk.StringVar(value="--"),
             "voltage_set": tk.StringVar(value="--"),
             "freq_set": tk.StringVar(value="--"),
             "curr_limit": tk.StringVar(value="--"),
             "range": tk.StringVar(value="--"),
         }
 
-        rows = [
+        # Per-phase quantities: each maps phase number -> StringVar
+        self.PHASES = (1, 2, 3)
+        self.phase_vars = {
+            "voltage_meas": {n: tk.StringVar(value="--") for n in self.PHASES},
+            "current_meas": {n: tk.StringVar(value="--") for n in self.PHASES},
+            "current_pk":   {n: tk.StringVar(value="--") for n in self.PHASES},
+            "freq_meas":    {n: tk.StringVar(value="--") for n in self.PHASES},
+            "power_real":   {n: tk.StringVar(value="--") for n in self.PHASES},
+            "power_app":    {n: tk.StringVar(value="--") for n in self.PHASES},
+            "pf":           {n: tk.StringVar(value="--") for n in self.PHASES},
+        }
+
+        # ---- Global status rows (Output state, Range) ----
+        status_rows = [
             ("Output State:", "output_state", ""),
-            ("Output Voltage (RMS):", "voltage_meas", "V"),
-            ("Output Current (RMS):", "current_meas", "A"),
-            ("Peak Current:", "current_pk", "A"),
-            ("Frequency (measured):", "freq_meas", "Hz"),
-            ("Real Power:", "power_real", "W"),
-            ("Apparent Power:", "power_app", "VA"),
-            ("Power Factor:", "pf", ""),
+            ("Voltage Range:", "range", ""),
+        ]
+        big_font = ("Consolas", 14, "bold")
+        r = 0
+        for label, key, unit in status_rows:
+            ttk.Label(disp_frame, text=label, font=("Segoe UI", 10)).grid(
+                row=r, column=0, sticky="w", padx=8, pady=4)
+            ttk.Label(disp_frame, textvariable=self.display_vars[key], font=big_font,
+                      width=14, anchor="e").grid(row=r, column=1, sticky="ew", padx=8, pady=4)
+            ttk.Label(disp_frame, text=unit, font=("Segoe UI", 10)).grid(
+                row=r, column=2, sticky="w", padx=(0, 8), pady=4)
+            disp_frame.rowconfigure(r, weight=1)
+            r += 1
+
+        ttk.Separator(disp_frame, orient="horizontal").grid(
+            row=r, column=0, columnspan=4, sticky="ew", pady=(6, 6))
+        r += 1
+
+        # ---- Per-phase measurement table ----
+        for col in range(4):
+            disp_frame.columnconfigure(col, weight=1 if col > 0 else 0)
+
+        headers = ["Measurement", "Phase 1", "Phase 2", "Phase 3"]
+        for c, h in enumerate(headers):
+            ttk.Label(disp_frame, text=h, font=("Segoe UI", 10, "bold")).grid(
+                row=r, column=c, sticky="ew", padx=8, pady=(0, 6))
+        r += 1
+
+        phase_rows = [
+            ("Voltage (RMS)", "voltage_meas", "V"),
+            ("Current (RMS)", "current_meas", "A"),
+            ("Peak Current", "current_pk", "A"),
+            ("Frequency", "freq_meas", "Hz"),
+            ("Real Power", "power_real", "W"),
+            ("Apparent Power", "power_app", "VA"),
+            ("Power Factor", "pf", ""),
+        ]
+
+        phase_font = ("Consolas", 12, "bold")
+        for label, key, unit in phase_rows:
+            disp_frame.rowconfigure(r, weight=1)
+            display_label = f"{label} ({unit})" if unit else label
+            ttk.Label(disp_frame, text=display_label, font=("Segoe UI", 10)).grid(
+                row=r, column=0, sticky="w", padx=8, pady=4)
+            for c, n in enumerate(self.PHASES, start=1):
+                ttk.Label(disp_frame, textvariable=self.phase_vars[key][n], font=phase_font,
+                          width=10, anchor="e").grid(row=r, column=c, sticky="ew", padx=8, pady=4)
+            r += 1
+
+        ttk.Separator(disp_frame, orient="horizontal").grid(
+            row=r, column=0, columnspan=4, sticky="ew", pady=(6, 6))
+        r += 1
+
+        # ---- Setpoints (global, apply to all phases) ----
+        setpoint_rows = [
             ("Voltage Setpoint:", "voltage_set", "V"),
             ("Frequency Setpoint:", "freq_set", "Hz"),
             ("Current Limit:", "curr_limit", "A"),
-            ("Voltage Range:", "range", ""),
         ]
-
-        big_font = ("Consolas", 14, "bold")
-        for i, (label, key, unit) in enumerate(rows):
-            disp_frame.rowconfigure(i, weight=1)
+        for label, key, unit in setpoint_rows:
+            disp_frame.rowconfigure(r, weight=1)
             ttk.Label(disp_frame, text=label, font=("Segoe UI", 10)).grid(
-                row=i, column=0, sticky="w", padx=8, pady=4)
+                row=r, column=0, sticky="w", padx=8, pady=4)
             ttk.Label(disp_frame, textvariable=self.display_vars[key], font=big_font,
-                      width=14, anchor="e").grid(row=i, column=1, sticky="ew", padx=8, pady=4)
+                      width=14, anchor="e").grid(row=r, column=1, columnspan=2, sticky="ew", padx=8, pady=4)
             ttk.Label(disp_frame, text=unit, font=("Segoe UI", 10)).grid(
-                row=i, column=2, sticky="w", padx=(0, 8), pady=4)
+                row=r, column=3, sticky="w", padx=(0, 8), pady=4)
+            r += 1
 
         # ---- Control frame ----
         ctrl_frame = ttk.LabelFrame(root_parent, text="Controls")
@@ -421,6 +499,9 @@ class ChromaGUI:
 
         for var in self.display_vars.values():
             var.set("--")
+        for phase_dict in self.phase_vars.values():
+            for var in phase_dict.values():
+                var.set("--")
 
     def _on_close(self):
         if self.instrument.connected:
@@ -482,6 +563,11 @@ class ChromaGUI:
                     for key, var in self.display_vars.items():
                         if key in payload:
                             var.set(payload[key])
+                    for key, phase_dict in self.phase_vars.items():
+                        if key in payload:
+                            for n, var in phase_dict.items():
+                                if n in payload[key]:
+                                    var.set(payload[key][n])
                 elif kind == "error":
                     self.status_var.set(f"Comm error: {payload}")
                     self.status_label.configure(foreground="red")
