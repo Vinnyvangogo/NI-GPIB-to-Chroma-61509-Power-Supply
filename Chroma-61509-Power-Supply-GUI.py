@@ -56,6 +56,23 @@ except ImportError:
 
 
 # ---------------------------------------------------------------------------
+# Dark "instrument panel" theme + LCD readout styling - tweak colors/fonts here
+# ---------------------------------------------------------------------------
+BG_DARK     = "#1e1e1e"   # main window / frame background
+BG_PANEL    = "#2a2a2a"   # entries, header cells, combobox
+FG_TEXT     = "#d8d8d8"   # normal label text
+FG_MUTED    = "#8a8a8a"   # unit labels / secondary text
+BORDER      = "#444444"
+ACCENT      = "#0e639c"   # button background
+ACCENT_HOVER = "#1177bb"
+
+LCD_BG      = "#0a1a0a"   # near-black green, like an unlit LCD backlight
+LCD_FG      = "#39ff14"   # bright LCD/VFD green for the digits
+LCD_FONT_BIG   = ("Consolas", 15, "bold")
+LCD_FONT_SMALL = ("Consolas", 13, "bold")
+
+
+# ---------------------------------------------------------------------------
 # Instrument command / communication layer
 # ---------------------------------------------------------------------------
 
@@ -220,10 +237,67 @@ class ChromaGUI:
         self.stop_event = threading.Event()
         self.data_queue = queue.Queue()
 
+        self._apply_dark_theme()
         self._build_gui()
         self._poll_queue()
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    # ------------------------------------------------------------------
+    # Dark theme / LCD styling
+    # ------------------------------------------------------------------
+    def _apply_dark_theme(self):
+        self.root.configure(background=BG_DARK)
+
+        style = ttk.Style(self.root)
+        try:
+            style.theme_use("clam")
+        except Exception:
+            pass
+
+        style.configure("TFrame", background=BG_DARK)
+        style.configure("TLabelframe", background=BG_DARK, bordercolor=BORDER,
+                         relief="groove", borderwidth=2)
+        style.configure("TLabelframe.Label", background=BG_DARK, foreground=FG_TEXT,
+                         font=("Segoe UI", 10, "bold"))
+        style.configure("TLabel", background=BG_DARK, foreground=FG_TEXT,
+                         font=("Segoe UI", 10))
+        style.configure("TEntry", fieldbackground=BG_PANEL, foreground=FG_TEXT,
+                         insertcolor=FG_TEXT, bordercolor=BORDER, lightcolor=BORDER,
+                         darkcolor=BORDER)
+        style.configure("TButton", background=ACCENT, foreground="white",
+                         font=("Segoe UI", 10), bordercolor=BORDER, focuscolor=BG_DARK)
+        style.map("TButton",
+                  background=[("active", ACCENT_HOVER), ("disabled", BG_PANEL)],
+                  foreground=[("disabled", FG_MUTED)])
+        style.configure("TCombobox", fieldbackground=BG_PANEL, foreground=FG_TEXT,
+                         background=BG_PANEL, arrowcolor=FG_TEXT, bordercolor=BORDER)
+        style.map("TCombobox",
+                  fieldbackground=[("readonly", BG_PANEL)],
+                  foreground=[("readonly", FG_TEXT)])
+        style.configure("TSeparator", background=BORDER)
+        style.configure("Vertical.TScrollbar", background=BG_PANEL, troughcolor=BG_DARK,
+                         bordercolor=BORDER, arrowcolor=FG_TEXT)
+
+        # Header row for the phase measurement table
+        style.configure("Header.TLabel", background=BG_PANEL, foreground=FG_TEXT,
+                         font=("Segoe UI", 10, "bold"), relief="ridge", borderwidth=1,
+                         padding=(4, 4))
+
+        # "LCD screen" styles used for every live numeric readout, meant to
+        # evoke the greenish backlit LCD on the front of the 61509 itself.
+        style.configure("LCDBig.TLabel", background=LCD_BG, foreground=LCD_FG,
+                         font=LCD_FONT_BIG, relief="sunken", borderwidth=2,
+                         padding=(8, 4))
+        style.configure("LCDSmall.TLabel", background=LCD_BG, foreground=LCD_FG,
+                         font=LCD_FONT_SMALL, relief="sunken", borderwidth=2,
+                         padding=(6, 3))
+
+        # Keep the combobox dropdown list in the dark theme too
+        self.root.option_add("*TCombobox*Listbox.background", BG_PANEL)
+        self.root.option_add("*TCombobox*Listbox.foreground", FG_TEXT)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", "white")
 
     # ------------------------------------------------------------------
     # GUI construction
@@ -239,7 +313,7 @@ class ChromaGUI:
         outer = ttk.Frame(self.root)
         outer.pack(fill="both", expand=True)
 
-        self.canvas = tk.Canvas(outer, highlightthickness=0)
+        self.canvas = tk.Canvas(outer, highlightthickness=0, background=BG_DARK)
         vscroll = ttk.Scrollbar(outer, orient="vertical", command=self.canvas.yview)
         self.canvas.configure(yscrollcommand=vscroll.set)
 
@@ -327,14 +401,13 @@ class ChromaGUI:
             ("Output State:", "output_state", ""),
             ("Voltage Range:", "range", ""),
         ]
-        big_font = ("Consolas", 14, "bold")
         r = 0
         for label, key, unit in status_rows:
-            ttk.Label(disp_frame, text=label, font=("Segoe UI", 10)).grid(
+            ttk.Label(disp_frame, text=label).grid(
                 row=r, column=0, sticky="w", padx=8, pady=4)
-            ttk.Label(disp_frame, textvariable=self.display_vars[key], font=big_font,
+            ttk.Label(disp_frame, textvariable=self.display_vars[key], style="LCDBig.TLabel",
                       width=14, anchor="e").grid(row=r, column=1, sticky="ew", padx=8, pady=4)
-            ttk.Label(disp_frame, text=unit, font=("Segoe UI", 10)).grid(
+            ttk.Label(disp_frame, text=unit, foreground=FG_MUTED).grid(
                 row=r, column=2, sticky="w", padx=(0, 8), pady=4)
             disp_frame.rowconfigure(r, weight=1)
             r += 1
@@ -349,7 +422,7 @@ class ChromaGUI:
 
         headers = ["Measurement", "Phase 1", "Phase 2", "Phase 3"]
         for c, h in enumerate(headers):
-            ttk.Label(disp_frame, text=h, font=("Segoe UI", 10, "bold")).grid(
+            ttk.Label(disp_frame, text=h, style="Header.TLabel").grid(
                 row=r, column=c, sticky="ew", padx=8, pady=(0, 6))
         r += 1
 
@@ -363,14 +436,13 @@ class ChromaGUI:
             ("Power Factor", "pf", ""),
         ]
 
-        phase_font = ("Consolas", 12, "bold")
         for label, key, unit in phase_rows:
             disp_frame.rowconfigure(r, weight=1)
             display_label = f"{label} ({unit})" if unit else label
-            ttk.Label(disp_frame, text=display_label, font=("Segoe UI", 10)).grid(
+            ttk.Label(disp_frame, text=display_label).grid(
                 row=r, column=0, sticky="w", padx=8, pady=4)
             for c, n in enumerate(self.PHASES, start=1):
-                ttk.Label(disp_frame, textvariable=self.phase_vars[key][n], font=phase_font,
+                ttk.Label(disp_frame, textvariable=self.phase_vars[key][n], style="LCDSmall.TLabel",
                           width=10, anchor="e").grid(row=r, column=c, sticky="ew", padx=8, pady=4)
             r += 1
 
@@ -386,11 +458,11 @@ class ChromaGUI:
         ]
         for label, key, unit in setpoint_rows:
             disp_frame.rowconfigure(r, weight=1)
-            ttk.Label(disp_frame, text=label, font=("Segoe UI", 10)).grid(
+            ttk.Label(disp_frame, text=label).grid(
                 row=r, column=0, sticky="w", padx=8, pady=4)
-            ttk.Label(disp_frame, textvariable=self.display_vars[key], font=big_font,
+            ttk.Label(disp_frame, textvariable=self.display_vars[key], style="LCDBig.TLabel",
                       width=14, anchor="e").grid(row=r, column=1, columnspan=2, sticky="ew", padx=8, pady=4)
-            ttk.Label(disp_frame, text=unit, font=("Segoe UI", 10)).grid(
+            ttk.Label(disp_frame, text=unit, foreground=FG_MUTED).grid(
                 row=r, column=3, sticky="w", padx=(0, 8), pady=4)
             r += 1
 
@@ -578,11 +650,6 @@ class ChromaGUI:
 
 def main():
     root = tk.Tk()
-    style = ttk.Style(root)
-    try:
-        style.theme_use("clam")
-    except Exception:
-        pass
     app = ChromaGUI(root)
     root.mainloop()
 
